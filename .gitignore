@@ -1,0 +1,5 @@
+.claude/settings.local.json
+out/
+video/frames/
+video/cache/
+node_modules/
