@@ -1,0 +1,462 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Nine seconds before the deadline</title>
+<style>
+  @font-face { font-family: 'Inter'; src: url(cache/fonts/inter.woff2) format('woff2'); font-weight: 100 900; }
+  @font-face { font-family: 'JetBrains Mono'; src: url(cache/fonts/jetbrains-mono.woff2) format('woff2'); font-weight: 100 800; }
+  html, body { margin: 0; padding: 0; background: transparent; }
+  canvas { display: block; }
+  #code { position: absolute; left: 0; top: 0; }
+</style>
+</head>
+<body>
+<canvas id="scene" width="1080" height="1920"></canvas>
+<canvas id="code" width="1080" height="1920"></canvas>
+<script>
+// ---------------------------------------------------------------------------------------------------------------
+// "Nine seconds before the deadline": the last ten seconds of a make.fun bounty, drawn frame by frame.
+// render(t) draws the scene at time t (seconds); renderCode(t) draws the referral code being typed into the end
+// card's field on a transparent layer. Both are pure functions of t, so every frame renders the same every time.
+// ---------------------------------------------------------------------------------------------------------------
+const W = 1080, H = 1920;
+const LOCK = 10.0;          // the deadline: the timer hits 00:00.00 here
+const CARD = 14.8;          // make.fun's end card starts here (blur + desaturate ease in over 0.8 s)
+const CARD_REST = 1.433;    // the card's field comes to rest this long after it starts (press manifest, 9:16)
+const TYPE_AT = CARD + CARD_REST + 0.07;
+const TYPE_STEP = 0.075;
+const REF_CODE = 'hp5q8mh0';
+// layout, top to bottom
+const CAP_Y = 292, TIMER_Y = 600, STAKES_Y = 792;
+
+const C = {
+  bg: '#120d14', panel: '#1b141e', panel2: '#231a27', line: '#33283a',
+  text: '#f7eef5', muted: '#9d8c9b', dim: '#6c5e6a',
+  mag: '#c21b84', hot: '#ff4fb8', red: '#ff3d4f', green: '#43e08f', ink: '#191419',
+};
+const SANS = "'Inter', sans-serif", MONO = "'JetBrains Mono', monospace";
+
+// ---- the board ------------------------------------------------------------------------------------------------
+// A bot-chess bounty, ranks 45 to 52 in view, the prize line under #50. Scores drift while entries are open.
+const START = [
+  { h: 'mbak_prompt',  bot: 'Kuda Hitam',    s: 2140, d: 2.0 },
+  { h: 'kopi.agent',   bot: 'Skakmat Pagi',  s: 2031, d: 1.0 },
+  { h: 'raka_ngoding', bot: 'Benteng Kayu',  s: 1988, d: 0.6 },
+  { h: 'dinda.dev',    bot: 'Ratu Santai',   s: 1940, d: 0.8 },
+  { h: 'tukang_debug', bot: 'Pion Bandel',   s: 1861, d: 0.4, hero: true },
+  { h: 'botbudi',      bot: 'Raja Ngantuk',  s: 1799, d: 6.2, chaser: true },
+  { h: 'ayam_geprek',  bot: 'Gambit Pedas',  s: 1750, d: 0.5 },
+  { h: 'senja_sudo',   bot: 'Menteri Galau', s: 1702, d: 0.3 },
+  { h: 'kang_cache',   bot: 'Rokade Kilat',  s: 1688, d: 0.2 },
+];
+const FIRST_RANK = 45;           // START[0] sits at #45
+const ARRIVALS = [
+  { at: 1.2, h: 'ngebut.ai',     bot: 'Kilat Hitam',  s: 2290, d: 1.0 },
+  { at: 3.4, h: 'bang_rebahan',  bot: 'Pion Rebahan', s: 1512, d: 0.2 },
+  { at: 6.1, h: 'mie_instan_ai', bot: 'Kuda Lapar',   s: 1790, d: 0.5 },
+  { at: 9.6, h: 'pejuang_h0',    bot: 'Gajah Nekat',  s: 1866, d: 0, last: true },
+];
+// The story the numbers tell: ngebut.ai lands far above and pushes everyone down, so tukang_debug sits on #50 and
+// botbudi drops to #51 and chases (1.799 + 6,2/s stays just under tukang_debug's 1.861 + 0,4/s). Two late entries
+// land under the line. Then, 0,4 s before the lock, pejuang_h0 lands at 1.866: #50, and tukang_debug is out.
+const ABOVE = FIRST_RANK - 1;    // entries above the view at the start
+
+function scoreOf(e, t) {
+  const tt = Math.min(t, LOCK);
+  const since = e.at === undefined ? tt : Math.max(0, tt - e.at);
+  return Math.round(e.s + e.d * since);
+}
+// The rank of every visible entry at time t (entries arrived by t), with entries above the view counted in.
+function standings(t) {
+  const live = START.concat(ARRIVALS.filter(a => a.at <= t));
+  const sorted = live.slice().sort((a, b) => scoreOf(b, t) - scoreOf(a, t));
+  const ranks = new Map();
+  sorted.forEach((e, i) => ranks.set(e.h, ABOVE + 1 + i));
+  return ranks;
+}
+const EVENTS = ARRIVALS.map(a => a.at);
+const MOVE = 0.42;
+// A rank that glides from where it was at the last event to where it is now.
+function shownRank(h, t) {
+  const now = standings(Math.min(t, LOCK)).get(h);
+  let last = -1;
+  for (const e of EVENTS) if (e <= t) last = e;
+  if (last < 0 || t - last >= MOVE) return now;
+  const before = standings(last - 1e-4).get(h);
+  if (before === undefined) return now;
+  return before + (now - before) * easeOutCubic((t - last) / MOVE);
+}
+
+// ---- small helpers --------------------------------------------------------------------------------------------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const easeOutCubic = x => 1 - Math.pow(1 - clamp(x), 3);
+const easeInOut = x => { x = clamp(x); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const easeOutBack = x => { x = clamp(x); const c1 = 2.2, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const ramp = (t, a, b) => clamp((t - a) / (b - a));
+const fmtScore = n => n.toLocaleString('id-ID');
+function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
+
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function text(ctx, s, x, y, font, color, align = 'left', base = 'alphabetic') {
+  ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = base; ctx.fillText(s, x, y);
+}
+// Wraps rich text: segments of { s, color } laid out word by word into lines no wider than maxW.
+function wrapRich(ctx, segs, font, maxW) {
+  ctx.font = font;
+  const words = [];
+  for (const g of segs) for (const w of g.s.split(' ')) if (w) words.push({ w, color: g.color });
+  const lines = []; let line = [], width = 0;
+  const space = ctx.measureText(' ').width;
+  for (const wd of words) {
+    const ww = ctx.measureText(wd.w).width;
+    if (line.length && width + space + ww > maxW) { lines.push({ line, width }); line = []; width = 0; }
+    width += (line.length ? space : 0) + ww; line.push({ ...wd, ww });
+  }
+  if (line.length) lines.push({ line, width });
+  return { lines, space };
+}
+function drawRich(ctx, segs, cx, top, font, lh, maxW, alpha, lift) {
+  const { lines, space } = wrapRich(ctx, segs, font, maxW);
+  ctx.save(); ctx.globalAlpha *= alpha; ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left'; ctx.font = font;
+  lines.forEach((ln, i) => {
+    let x = cx - ln.width / 2;
+    const y = top + lh * (i + 0.8) + lift;
+    for (const wd of ln.line) {
+      ctx.fillStyle = wd.color; ctx.fillText(wd.w, x, y); x += wd.ww + space;
+    }
+  });
+  ctx.restore();
+  return lines.length * lh;
+}
+
+// ---- captions -------------------------------------------------------------------------------------------------
+const W1 = C.text, HOT = C.hot, RED = C.red;
+const CAPTIONS = [
+  { a: 0.0,  b: 2.5,  segs: [{ s: '10 detik lagi', color: HOT }, { s: 'kontes ini ditutup.', color: W1 }] },
+  { a: 2.5,  b: 4.9,  segs: [{ s: '$100 dibagi ke 50 besar.', color: W1 }, { s: '@tukang_debug', color: HOT }, { s: 'pas di #50.', color: W1 }] },
+  { a: 4.9,  b: 7.5,  segs: [{ s: '@botbudi', color: HOT }, { s: 'di #51 ngejar dari bawah…', color: W1 }] },
+  { a: 7.5,  b: 9.55, segs: [{ s: 'Tahan…', color: W1 }, { s: 'tahan…', color: HOT }] },
+  { a: 9.55, b: 10.0, segs: [{ s: 'ENTRI TERAKHIR MASUK!', color: HOT }], punch: true },
+  { a: 10.45, b: 12.0, segs: [{ s: 'Entri terakhir:', color: W1 }, { s: 'bot\u00a0“Gajah\u00a0Nekat”,', color: HOT },
+                               { s: '0,4 detik sebelum tutup.', color: W1 }], small: true },
+  { a: 12.0, b: 13.4,  segs: [{ s: '@tukang_debug', color: RED }, { s: 'kegeser ke #51.', color: W1 },
+                               { s: 'Pulang tangan kosong.', color: W1 }], small: true },
+  { a: 13.4, b: 99,    segs: [{ s: 'Kamu tim submit detik terakhir, atau tim H-1?', color: W1 }, { s: 'Jawab di reply ↓', color: HOT }] },
+];
+function drawCaption(ctx, t) {
+  for (const c of CAPTIONS) {
+    if (t < c.a || t >= c.b + 0.12) continue;
+    const inA = c.a === 0 ? 1 : easeOutCubic((t - c.a) / 0.18);
+    const outA = 1 - clamp((t - c.b) / 0.12);
+    const lift = (1 - inA) * 26;
+    const font = c.small ? `900 68px ${SANS}` : `900 ${c.punch ? 84 : 76}px ${SANS}`;
+    const lh = c.small ? 82 : (c.punch ? 96 : 90);
+    const scale = c.punch ? 1 + 0.08 * Math.sin(Math.min(1, (t - c.a) / 0.12) * Math.PI) : 1;
+    ctx.save();
+    ctx.translate(W / 2, CAP_Y); ctx.scale(scale, scale); ctx.translate(-W / 2, -CAP_Y);
+    const lines = wrapRich(ctx, c.segs, font, 940).lines.length;
+    const top = CAP_Y - (lines * lh) / 2;
+    ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 18;
+    drawRich(ctx, c.segs, W / 2, top, font, lh, 940, inA * outA, lift);
+    ctx.restore();
+  }
+}
+
+// ---- header, timer, stakes ------------------------------------------------------------------------------------
+function drawHeader(ctx, t) {
+  // brand dot + bounty name
+  ctx.fillStyle = C.mag; ctx.beginPath(); ctx.arc(78, 72, 18, 0, Math.PI * 2); ctx.fill();
+  text(ctx, 'make.fun', 108, 84, `800 34px ${SANS}`, C.text);
+  text(ctx, '· bounty: Bot Catur Mini', 262, 84, `600 30px ${SANS}`, C.muted);
+  // LIVE pill, or LOCKED
+  const locked = t >= LOCK;
+  const label = locked ? 'TERKUNCI' : 'LIVE';
+  ctx.font = `800 26px ${SANS}`;
+  const pw = ctx.measureText(label).width + 68;
+  rr(ctx, W - 54 - pw, 46, pw, 52, 26);
+  ctx.fillStyle = locked ? '#3a3040' : 'rgba(255,61,79,0.16)'; ctx.fill();
+  const blink = locked ? 1 : (Math.floor(t * 2) % 2 === 0 ? 1 : 0.35);
+  ctx.fillStyle = locked ? C.muted : C.red; ctx.globalAlpha = blink;
+  ctx.beginPath(); ctx.arc(W - 54 - pw + 28, 72, 9, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
+  text(ctx, label, W - 54 - pw + 46, 82, `800 26px ${SANS}`, locked ? C.muted : C.red);
+}
+
+function drawTimer(ctx, t) {
+  const left = Math.max(0, LOCK - t);
+  const s = Math.floor(left), cs = Math.floor((left - s) * 100);
+  const str = `00:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+  const urgent = left < 3.0;
+  const locked = t >= LOCK;
+  // a pulse on every whole second
+  const frac = left - Math.floor(left);
+  const pulse = locked ? 0 : Math.pow(frac, 6) * (urgent ? 0.07 : 0.035);
+  const cy = TIMER_Y;
+  text(ctx, locked ? 'DITUTUP' : 'DITUTUP DALAM', W / 2, TIMER_Y - 122, `800 30px ${SANS}`, locked ? C.red : C.muted, 'center');
+  ctx.save();
+  ctx.translate(W / 2, cy); ctx.scale(1 + pulse, 1 + pulse);
+  ctx.font = `800 176px ${MONO}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const col = locked ? C.red : (urgent ? (Math.floor(t * 4) % 2 ? C.red : C.text) : C.text);
+  if (urgent || locked) { ctx.shadowColor = 'rgba(255,61,79,0.55)'; ctx.shadowBlur = 40; }
+  ctx.fillStyle = col; ctx.fillText(str, 0, 8);
+  ctx.restore();
+  // progress bar for the last ten seconds
+  const bx = 90, bw = W - 180, by = TIMER_Y + 108;
+  rr(ctx, bx, by, bw, 12, 6); ctx.fillStyle = C.panel2; ctx.fill();
+  const p = clamp(left / LOCK);
+  if (p > 0) { rr(ctx, bx, by, Math.max(12, bw * p), 12, 6); ctx.fillStyle = urgent ? C.red : C.mag; ctx.fill(); }
+}
+
+function drawStakes(ctx, t) {
+  const n = 212 + ARRIVALS.filter(a => a.at <= t).length;
+  const y = STAKES_Y;
+  text(ctx, '$100', 90, y, `900 44px ${SANS}`, C.hot);
+  ctx.font = `900 44px ${SANS}`;
+  text(ctx, 'dibagi ke 50 besar', 90 + ctx.measureText('$100').width + 16, y, `700 34px ${SANS}`, C.text);
+  text(ctx, `${n} entri`, W - 90, y, `800 34px ${MONO}`, C.muted, 'right');
+}
+
+// ---- board ----------------------------------------------------------------------------------------------------
+const BOARD_TOP = 852, ROW = 106, GAP = 54, VIEW_FROM = 46, VIEW_TO = 52;
+const rowY = r => BOARD_TOP + (r - VIEW_FROM) * ROW + GAP * clamp(r - 50);
+
+function drawBoard(ctx, t) {
+  const all = START.concat(ARRIVALS);
+  const ranks = standings(Math.min(t, LOCK));
+  const locked = t >= LOCK;
+  // panel
+  const bottom = rowY(VIEW_TO) + ROW + 14;
+  rr(ctx, 40, BOARD_TOP - 18, W - 80, bottom - BOARD_TOP + 18, 28); ctx.fillStyle = C.panel; ctx.fill();
+  ctx.save();
+  rr(ctx, 40, BOARD_TOP - 18, W - 80, bottom - BOARD_TOP + 18, 28); ctx.clip();
+  // the prize line between #50 and #51
+  const ly = rowY(50) + ROW + GAP / 2 - 4;
+  ctx.strokeStyle = locked ? C.red : C.hot; ctx.lineWidth = 4; ctx.setLineDash([18, 12]);
+  ctx.lineDashOffset = locked ? 0 : -t * 40;
+  ctx.beginPath(); ctx.moveTo(64, ly); ctx.lineTo(W - 64, ly); ctx.stroke(); ctx.setLineDash([]);
+  ctx.font = `900 24px ${SANS}`;
+  const tag = 'BATAS HADIAH';
+  const tw = ctx.measureText(tag).width + 36;
+  rr(ctx, W / 2 - tw / 2, ly - 20, tw, 40, 20); ctx.fillStyle = locked ? C.red : C.hot; ctx.fill();
+  text(ctx, tag, W / 2, ly + 9, `900 24px ${SANS}`, C.ink, 'center');
+
+  for (const e of all) {
+    if (e.at !== undefined && e.at > t) continue;
+    if (!ranks.has(e.h)) continue;
+    const r = shownRank(e.h, t);
+    if (r < VIEW_FROM - 1 || r > VIEW_TO + 1) continue;
+    let y = rowY(r);
+    let x = 60;
+    let alpha = clamp(1 - Math.max(0, VIEW_FROM - r, r - VIEW_TO));
+    // a new row slides in from the right
+    if (e.at !== undefined) {
+      const k = easeOutCubic((t - e.at) / 0.35);
+      x += (1 - k) * 700; alpha *= k;
+    }
+    drawRow(ctx, e, t, Math.round(r), x, y, alpha, r > 50.5, locked);
+  }
+  ctx.restore();
+}
+
+function drawRow(ctx, e, t, rank, x, y, alpha, out, locked) {
+  const w = W - 120, h = ROW - 12;
+  ctx.save(); ctx.globalAlpha = alpha;
+  const lastFlash = e.last ? clamp(1 - (t - e.at) / 0.9) : (e.at !== undefined ? clamp(1 - (t - e.at) / 0.6) : 0);
+  let fill = out ? '#17111a' : C.panel2;
+  if (e.hero) fill = out ? 'rgba(255,61,79,0.16)' : 'rgba(194,27,132,0.20)';
+  if (e.last) fill = 'rgba(255,79,184,0.18)';
+  rr(ctx, x, y, w, h, 18); ctx.fillStyle = fill; ctx.fill();
+  if (lastFlash > 0) { ctx.fillStyle = `rgba(255,79,184,${0.55 * lastFlash})`; ctx.fill(); }
+  if (e.hero || e.last || e.chaser) {
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = e.hero ? (out ? C.red : C.hot) : (e.last ? C.hot : 'rgba(157,140,155,0.6)');
+    rr(ctx, x, y, w, h, 18); ctx.stroke();
+  }
+  const muted = out && !e.hero;
+  text(ctx, `#${rank}`, x + 28, y + 61, `800 40px ${MONO}`, muted ? C.dim : (e.hero && out ? C.red : C.muted));
+  text(ctx, '@' + e.h, x + 150, y + 47, `800 41px ${SANS}`, muted ? C.dim : C.text);
+  text(ctx, `bot “${e.bot}”`, x + 150, y + 79, `600 26px ${SANS}`, muted ? '#4f444f' : C.muted);
+  const sc = scoreOf(e, t);
+  // the score number flickers up a little when it changes (live counts), and stops at the lock
+  text(ctx, fmtScore(sc), x + w - 28, y + 61, `800 44px ${MONO}`,
+    muted ? C.dim : (e.last ? C.hot : C.text), 'right');
+  if (e.last) {
+    ctx.font = `900 20px ${SANS}`;
+    const lbl = 'BARU MASUK';
+    const lw = ctx.measureText(lbl).width + 24;
+    rr(ctx, x + w - 28 - 190 - lw, y + 30, lw, 34, 17); ctx.fillStyle = C.hot; ctx.fill();
+    text(ctx, lbl, x + w - 28 - 190 - lw / 2, y + 54, `900 20px ${SANS}`, C.ink, 'center');
+  }
+  if (e.hero && out && locked) {
+    const k = easeOutBack((t - LOCK - 0.5) / 0.3);
+    if (k > 0) {
+      ctx.save(); ctx.translate(x + w - 300, y + 47); ctx.scale(k, k);
+      ctx.font = `900 22px ${SANS}`;
+      const lbl = 'KELUAR';
+      const lw = ctx.measureText(lbl).width + 26;
+      rr(ctx, -lw / 2, -17, lw, 34, 17); ctx.fillStyle = C.red; ctx.fill();
+      text(ctx, lbl, 0, 8, `900 22px ${SANS}`, '#fff', 'center');
+      ctx.restore();
+    }
+  }
+  ctx.restore();
+}
+
+// ---- toasts: each arriving entry announces itself --------------------------------------------------------------
+function drawToasts(ctx, t) {
+  const y0 = rowY(VIEW_TO) + ROW + 46;
+  for (const a of ARRIVALS) {
+    const life = a.last ? 99 : 1.9;
+    if (t < a.at || t > a.at + life) continue;
+    const inK = easeOutBack((t - a.at) / 0.32);
+    const outK = a.last ? 1 : 1 - clamp((t - a.at - life + 0.25) / 0.25);
+    const rank = standings(a.at).get(a.h);
+    const where = rank <= 50 ? 'masuk 50 besar' : 'di luar 50 besar';
+    ctx.save();
+    ctx.globalAlpha = clamp(inK) * outK;
+    ctx.translate(W / 2, y0 + 60 + (1 - inK) * 80);
+    const w = 960, h = a.last ? 150 : 104;
+    rr(ctx, -w / 2, -h / 2, w, h, 26);
+    ctx.fillStyle = a.last ? C.hot : C.panel2; ctx.fill();
+    if (!a.last) { ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke(); }
+    const ink = a.last ? C.ink : C.text, sub = a.last ? 'rgba(25,20,25,0.72)' : C.muted;
+    if (a.last) {
+      text(ctx, 'ENTRI TERAKHIR · sisa 0,4 detik', -w / 2 + 36, -22, `900 30px ${SANS}`, ink);
+      text(ctx, `@${a.h} · bot “${a.bot}”`, -w / 2 + 36, 26, `800 34px ${SANS}`, ink);
+      text(ctx, `→ #${rank}`, w / 2 - 36, 18, `900 62px ${MONO}`, ink, 'right');
+      text(ctx, where, -w / 2 + 36, 60, `700 24px ${SANS}`, sub);
+    } else {
+      text(ctx, '+ entri baru', -w / 2 + 34, -10, `700 24px ${SANS}`, sub);
+      text(ctx, `@${a.h}`, -w / 2 + 34, 30, `800 34px ${SANS}`, ink);
+      text(ctx, `→ #${rank}`, w / 2 - 34, 22, `900 48px ${MONO}`, rank <= 50 ? C.hot : C.muted, 'right');
+      text(ctx, where, w / 2 - 190, 18, `700 24px ${SANS}`, sub, 'right');
+    }
+    ctx.restore();
+  }
+}
+
+// ---- the lock --------------------------------------------------------------------------------------------------
+function drawPadlock(ctx, cx, cy, s, color, ink) {
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(s, s);
+  ctx.lineWidth = 34; ctx.strokeStyle = color; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-78, -40); ctx.lineTo(-78, -110); ctx.arc(0, -110, 78, Math.PI, 0); ctx.lineTo(78, -40); ctx.stroke();
+  rr(ctx, -140, -60, 280, 220, 40); ctx.fillStyle = color; ctx.fill();
+  ctx.fillStyle = ink; ctx.beginPath(); ctx.arc(0, 30, 28, 0, Math.PI * 2); ctx.fill();
+  rr(ctx, -12, 30, 24, 70, 10); ctx.fill();
+  ctx.restore();
+}
+function drawLock(ctx, t) {
+  if (t < LOCK) return;
+  const k = t - LOCK;
+  // board greys out
+  ctx.fillStyle = `rgba(18,13,20,${0.45 * easeOutCubic(k / 0.4)})`;
+  ctx.fillRect(40, BOARD_TOP - 18, W - 80, rowY(VIEW_TO) + ROW - BOARD_TOP + 32);
+  // the padlock slams in over the board, then flies up to sit beside "DITUTUP" over the timer
+  const slam = easeOutBack(k / 0.2);
+  const move = easeInOut((k - 0.55) / 0.45);
+  const cx = 540 + (438 - 540) * move, cy = 1200 + (TIMER_Y - 138 - 1200) * move;
+  const s = (2.2 - 1.2 * slam) * (1 - 0.86 * move);
+  ctx.save(); ctx.globalAlpha = clamp(k / 0.06);
+  ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 50;
+  drawPadlock(ctx, cx, cy, s, '#ffffff', C.ink);
+  ctx.restore();
+  // stamp
+  const st = easeOutBack((k - 0.08) / 0.22) * (1 - move);
+  if (st > 0.01) {
+    ctx.save(); ctx.translate(540, 1440); ctx.rotate(-0.07); ctx.scale(st * (1.4 - 0.4 * clamp(k / 0.3)), st * (1.4 - 0.4 * clamp(k / 0.3)));
+    ctx.font = `900 120px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 10; ctx.strokeStyle = C.ink; ctx.strokeText('TERKUNCI', 0, 0);
+    ctx.fillStyle = C.red; ctx.fillText('TERKUNCI', 0, 0);
+    ctx.restore();
+  }
+  // white flash
+  const flash = 0.75 * (1 - clamp(k / 0.25));
+  if (flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash})`; ctx.fillRect(0, 0, W, H); }
+}
+
+// ---- background -------------------------------------------------------------------------------------------------
+function drawBackground(ctx, t) {
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  // a slow magenta glow behind the timer that grows as the clock runs out
+  const heat = clamp(t / LOCK);
+  const g = ctx.createRadialGradient(540, TIMER_Y, 40, 540, TIMER_Y, 760);
+  g.addColorStop(0, `rgba(194,27,132,${0.10 + 0.22 * heat})`); g.addColorStop(1, 'rgba(194,27,132,0)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // faint grain, fixed per frame
+  const f = Math.floor(t * 30);
+  ctx.fillStyle = 'rgba(255,255,255,0.025)';
+  for (let i = 0; i < 160; i++) {
+    const x = hash(i + f * 997) * W, y = hash(i * 7 + f * 131) * H;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  // red vignette in the last three seconds
+  const red = clamp((t - 7) / 3) * (t < LOCK ? 0.5 + 0.5 * Math.abs(Math.sin(t * Math.PI * 2)) : 1);
+  if (red > 0) {
+    const v = ctx.createRadialGradient(540, 960, 600, 540, 960, 1300);
+    v.addColorStop(0, 'rgba(255,61,79,0)'); v.addColorStop(1, `rgba(255,61,79,${0.28 * red})`);
+    ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// ---- frame -------------------------------------------------------------------------------------------------------
+const off = document.createElement('canvas'); off.width = W; off.height = H;
+function drawScene(ctx, t) {
+  drawBackground(ctx, t);
+  ctx.save();
+  // the lock shakes everything
+  const k = t - LOCK;
+  if (k >= 0 && k < 0.5) {
+    const a = 26 * (1 - k / 0.5);
+    ctx.translate(Math.sin(k * 90) * a, Math.cos(k * 77) * a * 0.6);
+  }
+  drawHeader(ctx, t);
+  drawTimer(ctx, t);
+  drawStakes(ctx, t);
+  drawBoard(ctx, t);
+  drawToasts(ctx, t);
+  drawLock(ctx, t);
+  ctx.restore();
+  drawCaption(ctx, t);
+}
+// The scene at time t. From CARD on it blurs (to about 28 px) and loses its colour over 0.8 s, as the press kit asks
+// of the clip under the end card.
+function render(t) {
+  const ctx = document.getElementById('scene').getContext('2d');
+  const tt = Math.min(t, CARD + 0.8);  // the scene holds still once the card has taken over
+  const e = easeInOut((t - CARD) / 0.8);
+  const o = off.getContext('2d');
+  o.setTransform(1, 0, 0, 1, 0, 0); o.clearRect(0, 0, W, H);
+  drawScene(o, tt);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.filter = 'none'; ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
+  ctx.filter = e > 0 ? `blur(${(28 * e).toFixed(2)}px) saturate(${(1 - 0.75 * e).toFixed(3)})` : 'none';
+  ctx.drawImage(off, 0, 0);
+  ctx.filter = 'none';
+}
+
+// The referral code typed into the end card's empty field, on a transparent layer laid over the card. Geometry and
+// type from make.fun's press manifest (referral_card.fields["9:16"].code): JetBrains Mono 700, 62 px, ink #191419,
+// box x 210 y 1232 (78 high, centre y 1271); the card's own caret is covered with white (x 208 y 1230, 9 by 82).
+function renderCode(t) {
+  const ctx = document.getElementById('code').getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+  if (t < TYPE_AT) return;
+  const n = Math.min(REF_CODE.length, Math.floor((t - TYPE_AT) / TYPE_STEP) + 1);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(208, 1230, 9, 82);
+  ctx.font = `700 62px ${MONO}`; ctx.fillStyle = '#191419'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+  const s = REF_CODE.slice(0, n);
+  ctx.fillText(s, 210, 1271);
+  const done = TYPE_AT + REF_CODE.length * TYPE_STEP;
+  if (t < done || Math.floor((t - done) / 0.5) % 2 === 0) {
+    ctx.fillStyle = C.mag; ctx.fillRect(210 + ctx.measureText(s).width + 6, 1232, 5, 78);
+  }
+}
+
+window.SCENE = { render, renderCode, LOCK, CARD, TYPE_AT, W, H };
+</script>
+</body>
+</html>

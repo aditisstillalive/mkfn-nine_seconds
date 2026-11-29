@@ -18,10 +18,19 @@ The post is the entry. It is scored on `views + 10 × (likes + reposts + quotes 
 | `video/nine-seconds.mp4` | The rendered video: 1080×1920, H.264 + AAC, ending on make.fun's referral end card |
 | `video/scene.html` | The scene: one deterministic `render(t)` that draws every frame on a canvas |
 | `video/render.mjs` | Drives Playwright's Chromium to screenshot each frame of the scene and the typed referral code |
+| `video/sound.mjs` | Synthesises the soundtrack sample by sample (clock ticks, heartbeat, entry blips, the lock's boom) |
 | `video/build.sh` | Fetches the end card from make.fun's press manifest, makes the sound, and assembles everything with ffmpeg |
 | `POST_TEXT.md` | The post's text (Indonesian lead-in, the bounty line, the play code) |
 | `POST.json` | The post's address, `{"url": "https://x.com/<handle>/status/<id>"}` |
 | `main.ts` | The entry program: checks that `POST.json` names a real X status address, then copies it to `/output` |
+
+## The video, in 19 seconds
+
+A make.fun bounty (a bot-chess one, $100 split among the top 50) in its last ten seconds, with the prize line under
+#50 in view. Entries land and push rows down, @botbudi climbs from #51, and 0.4 s before the lock the last entry
+(bot "Gajah Nekat") lands at #50 and pushes @tukang_debug out. The timer hits 00:00.00, the padlock slams, and the
+board freezes. Then a recap, a question for the replies, and make.fun's referral end card with the code typed in.
+On-screen text is in Indonesian, for the account's followers.
 
 ## Rebuild the video
 
