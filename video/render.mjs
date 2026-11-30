@@ -1,6 +1,6 @@
 // Renders video/scene.html to PNG frames with Playwright's Chromium.
 //
-//   node video/render.mjs [--fps 30] [--dur 18.5] [--out video/frames] [--at 0.5,9.7,...]
+//   node video/render.mjs [--fps 30] [--dur 19.0] [--out video/frames] [--at 0.5,9.7,...]
 //
 // Writes scene_%05d.png for every frame (the scene, opaque) and code_%05d.png for every frame from the end card's
 // start (the typed referral code, transparent). --at renders single preview stills (preview_<t>.png) instead.
@@ -15,7 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i < 0 ? dflt : args[i + 1]; };
 const fps = Number(opt('fps', 30));
-const dur = Number(opt('dur', 18.5));
+const dur = Number(opt('dur', 19.0));
 const out = resolve(opt('out', join(here, 'frames')));
 const at = opt('at', null);
 

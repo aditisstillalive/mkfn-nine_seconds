@@ -28,7 +28,7 @@ const TYPE_AT = CARD + CARD_REST + 0.07;
 const TYPE_STEP = 0.075;
 const REF_CODE = 'hp5q8mh0';
 // layout, top to bottom
-const CAP_Y = 292, TIMER_Y = 600, STAKES_Y = 792;
+const CAP_Y = 284, TIMER_Y = 584, STAKES_Y = 756;
 
 const C = {
   bg: '#120d14', panel: '#1b141e', panel2: '#231a27', line: '#33283a',
@@ -55,7 +55,7 @@ const ARRIVALS = [
   { at: 1.2, h: 'ngebut.ai',     bot: 'Kilat Hitam',  s: 2290, d: 1.0 },
   { at: 3.4, h: 'bang_rebahan',  bot: 'Pion Rebahan', s: 1512, d: 0.2 },
   { at: 6.1, h: 'mie_instan_ai', bot: 'Kuda Lapar',   s: 1790, d: 0.5 },
-  { at: 9.6, h: 'pejuang_h0',    bot: 'Gajah Nekat',  s: 1866, d: 0, last: true },
+  { at: 9.6, h: 'pejuang_h0',    bot: 'Gajah Nekat',  s: 1870, d: 0, last: true },
 ];
 // The story the numbers tell: ngebut.ai lands far above and pushes everyone down, so tukang_debug sits on #50 and
 // botbudi drops to #51 and chases (1.799 + 6,2/s stays just under tukang_debug's 1.861 + 0,4/s). Two late entries
@@ -138,21 +138,24 @@ function drawRich(ctx, segs, cx, top, font, lh, maxW, alpha, lift) {
 const W1 = C.text, HOT = C.hot, RED = C.red;
 const CAPTIONS = [
   { a: 0.0,  b: 2.5,  segs: [{ s: '10 detik lagi', color: HOT }, { s: 'kontes ini ditutup.', color: W1 }] },
-  { a: 2.5,  b: 4.9,  segs: [{ s: '$100 dibagi ke 50 besar.', color: W1 }, { s: '@tukang_debug', color: HOT }, { s: 'pas di #50.', color: W1 }] },
+  { a: 2.5,  b: 4.9,  segs: [{ s: '$100 dibagi ke 50 besar.', color: W1 }, { s: '@tukang_debug', color: HOT }, { s: 'pas di #50.', color: W1 }], small: true },
   { a: 4.9,  b: 7.5,  segs: [{ s: '@botbudi', color: HOT }, { s: 'di #51 ngejar dari bawah…', color: W1 }] },
   { a: 7.5,  b: 9.55, segs: [{ s: 'Tahan…', color: W1 }, { s: 'tahan…', color: HOT }] },
   { a: 9.55, b: 10.0, segs: [{ s: 'ENTRI TERAKHIR MASUK!', color: HOT }], punch: true },
   { a: 10.45, b: 12.0, segs: [{ s: 'Entri terakhir:', color: W1 }, { s: 'bot\u00a0“Gajah\u00a0Nekat”,', color: HOT },
-                               { s: '0,4 detik sebelum tutup.', color: W1 }], small: true },
+                               { s: '0,4 detik sebelum tutup.', color: W1 }], small: true },
   { a: 12.0, b: 13.4,  segs: [{ s: '@tukang_debug', color: RED }, { s: 'kegeser ke #51.', color: W1 },
                                { s: 'Pulang tangan kosong.', color: W1 }], small: true },
-  { a: 13.4, b: 99,    segs: [{ s: 'Kamu tim submit detik terakhir, atau tim H-1?', color: W1 }, { s: 'Jawab di reply ↓', color: HOT }] },
+  { a: 13.4, b: 99,    segs: [{ s: 'Kamu tim submit detik terakhir, atau tim H-1?', color: W1 },
+                               { s: 'Jawab di reply ↓', color: HOT }], small: true },
 ];
+// Each caption fades out over its last 0.12 s and is gone by c.b, where the next one starts to fade in: no overlap.
+const CAP_OUT = 0.12;
 function drawCaption(ctx, t) {
   for (const c of CAPTIONS) {
-    if (t < c.a || t >= c.b + 0.12) continue;
+    if (t < c.a || t >= c.b) continue;
     const inA = c.a === 0 ? 1 : easeOutCubic((t - c.a) / 0.18);
-    const outA = 1 - clamp((t - c.b) / 0.12);
+    const outA = 1 - clamp((t - (c.b - CAP_OUT)) / CAP_OUT);
     const lift = (1 - inA) * 26;
     const font = c.small ? `900 68px ${SANS}` : `900 ${c.punch ? 84 : 76}px ${SANS}`;
     const lh = c.small ? 82 : (c.punch ? 96 : 90);
@@ -172,7 +175,8 @@ function drawHeader(ctx, t) {
   // brand dot + bounty name
   ctx.fillStyle = C.mag; ctx.beginPath(); ctx.arc(78, 72, 18, 0, Math.PI * 2); ctx.fill();
   text(ctx, 'make.fun', 108, 84, `800 34px ${SANS}`, C.text);
-  text(ctx, '· bounty: Bot Catur Mini', 262, 84, `600 30px ${SANS}`, C.muted);
+  const brandW = ctx.measureText('make.fun').width;
+  text(ctx, '· bounty: Bot Catur Mini', 108 + brandW + 14, 84, `600 30px ${SANS}`, C.muted);
   // LIVE pill, or LOCKED
   const locked = t >= LOCK;
   const label = locked ? 'TERKUNCI' : 'LIVE';
@@ -221,7 +225,7 @@ function drawStakes(ctx, t) {
 }
 
 // ---- board ----------------------------------------------------------------------------------------------------
-const BOARD_TOP = 852, ROW = 106, GAP = 54, VIEW_FROM = 46, VIEW_TO = 52;
+const BOARD_TOP = 806, ROW = 94, GAP = 54, VIEW_FROM = 46, VIEW_TO = 52;
 const rowY = r => BOARD_TOP + (r - VIEW_FROM) * ROW + GAP * clamp(r - 50);
 
 function drawBoard(ctx, t) {
@@ -277,24 +281,24 @@ function drawRow(ctx, e, t, rank, x, y, alpha, out, locked) {
     rr(ctx, x, y, w, h, 18); ctx.stroke();
   }
   const muted = out && !e.hero;
-  text(ctx, `#${rank}`, x + 28, y + 61, `800 40px ${MONO}`, muted ? C.dim : (e.hero && out ? C.red : C.muted));
-  text(ctx, '@' + e.h, x + 150, y + 47, `800 41px ${SANS}`, muted ? C.dim : C.text);
-  text(ctx, `bot “${e.bot}”`, x + 150, y + 79, `600 26px ${SANS}`, muted ? '#4f444f' : C.muted);
+  text(ctx, `#${rank}`, x + 28, y + 56, `800 40px ${MONO}`, muted ? C.dim : (e.hero && out ? C.red : C.muted));
+  text(ctx, '@' + e.h, x + 150, y + 43, `800 41px ${SANS}`, muted ? C.dim : C.text);
+  text(ctx, `bot “${e.bot}”`, x + 150, y + 72, `600 25px ${SANS}`, muted ? '#4f444f' : C.muted);
   const sc = scoreOf(e, t);
   // the score number flickers up a little when it changes (live counts), and stops at the lock
-  text(ctx, fmtScore(sc), x + w - 28, y + 61, `800 44px ${MONO}`,
+  text(ctx, fmtScore(sc), x + w - 28, y + 56, `800 44px ${MONO}`,
     muted ? C.dim : (e.last ? C.hot : C.text), 'right');
   if (e.last) {
     ctx.font = `900 20px ${SANS}`;
     const lbl = 'BARU MASUK';
     const lw = ctx.measureText(lbl).width + 24;
-    rr(ctx, x + w - 28 - 190 - lw, y + 30, lw, 34, 17); ctx.fillStyle = C.hot; ctx.fill();
-    text(ctx, lbl, x + w - 28 - 190 - lw / 2, y + 54, `900 20px ${SANS}`, C.ink, 'center');
+    rr(ctx, x + w - 28 - 190 - lw, y + 24, lw, 34, 17); ctx.fillStyle = C.hot; ctx.fill();
+    text(ctx, lbl, x + w - 28 - 190 - lw / 2, y + 48, `900 20px ${SANS}`, C.ink, 'center');
   }
   if (e.hero && out && locked) {
     const k = easeOutBack((t - LOCK - 0.5) / 0.3);
     if (k > 0) {
-      ctx.save(); ctx.translate(x + w - 300, y + 47); ctx.scale(k, k);
+      ctx.save(); ctx.translate(x + w - 300, y + 41); ctx.scale(k, k);
       ctx.font = `900 22px ${SANS}`;
       const lbl = 'KELUAR';
       const lw = ctx.measureText(lbl).width + 26;
@@ -308,7 +312,7 @@ function drawRow(ctx, e, t, rank, x, y, alpha, out, locked) {
 
 // ---- toasts: each arriving entry announces itself --------------------------------------------------------------
 function drawToasts(ctx, t) {
-  const y0 = rowY(VIEW_TO) + ROW + 46;
+  const y0 = rowY(VIEW_TO) + ROW + 14 + 12;  // just under the board, clear of X's player controls
   for (const a of ARRIVALS) {
     const life = a.last ? 99 : 1.9;
     if (t < a.at || t > a.at + life) continue;
@@ -318,8 +322,8 @@ function drawToasts(ctx, t) {
     const where = rank <= 50 ? 'masuk 50 besar' : 'di luar 50 besar';
     ctx.save();
     ctx.globalAlpha = clamp(inK) * outK;
-    ctx.translate(W / 2, y0 + 60 + (1 - inK) * 80);
     const w = 960, h = a.last ? 150 : 104;
+    ctx.translate(W / 2, y0 + h / 2 + (1 - inK) * 80);
     rr(ctx, -w / 2, -h / 2, w, h, 26);
     ctx.fillStyle = a.last ? C.hot : C.panel2; ctx.fill();
     if (!a.last) { ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.stroke(); }
@@ -353,12 +357,13 @@ function drawLock(ctx, t) {
   if (t < LOCK) return;
   const k = t - LOCK;
   // board greys out
-  ctx.fillStyle = `rgba(18,13,20,${0.45 * easeOutCubic(k / 0.4)})`;
-  ctx.fillRect(40, BOARD_TOP - 18, W - 80, rowY(VIEW_TO) + ROW - BOARD_TOP + 32);
+  // board greys out a little, under a scrim with the panel's own rounded corners
+  rr(ctx, 40, BOARD_TOP - 18, W - 80, rowY(VIEW_TO) + ROW + 14 - BOARD_TOP + 18, 28);
+  ctx.fillStyle = `rgba(18,13,20,${0.28 * easeOutCubic(k / 0.4)})`; ctx.fill();
   // the padlock slams in over the board, then flies up to sit beside "DITUTUP" over the timer
   const slam = easeOutBack(k / 0.2);
   const move = easeInOut((k - 0.55) / 0.45);
-  const cx = 540 + (438 - 540) * move, cy = 1200 + (TIMER_Y - 138 - 1200) * move;
+  const cx = 540 + (438 - 540) * move, cy = 1170 + (TIMER_Y - 130 - 1170) * move;
   const s = (2.2 - 1.2 * slam) * (1 - 0.86 * move);
   ctx.save(); ctx.globalAlpha = clamp(k / 0.06);
   ctx.shadowColor = 'rgba(0,0,0,0.6)'; ctx.shadowBlur = 50;
@@ -367,7 +372,7 @@ function drawLock(ctx, t) {
   // stamp
   const st = easeOutBack((k - 0.08) / 0.22) * (1 - move);
   if (st > 0.01) {
-    ctx.save(); ctx.translate(540, 1440); ctx.rotate(-0.07); ctx.scale(st * (1.4 - 0.4 * clamp(k / 0.3)), st * (1.4 - 0.4 * clamp(k / 0.3)));
+    ctx.save(); ctx.translate(540, 1300); ctx.rotate(-0.07); ctx.scale(st * (1.4 - 0.4 * clamp(k / 0.3)), st * (1.4 - 0.4 * clamp(k / 0.3)));
     ctx.font = `900 120px ${SANS}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.lineWidth = 10; ctx.strokeStyle = C.ink; ctx.strokeText('TERKUNCI', 0, 0);
     ctx.fillStyle = C.red; ctx.fillText('TERKUNCI', 0, 0);
@@ -452,7 +457,7 @@ function renderCode(t) {
   ctx.fillText(s, 210, 1271);
   const done = TYPE_AT + REF_CODE.length * TYPE_STEP;
   if (t < done || Math.floor((t - done) / 0.5) % 2 === 0) {
-    ctx.fillStyle = C.mag; ctx.fillRect(210 + ctx.measureText(s).width + 6, 1232, 5, 78);
+    ctx.fillStyle = '#c41c83'; ctx.fillRect(210 + ctx.measureText(s).width + 6, 1232, 5, 78);  // make.fun magenta (manifest)
   }
 }
 
